@@ -24,11 +24,12 @@ member could read in the app. The end-user setup is in
 | `convex/mcp/grants.ts` | Token management (`list`, `create`, `revoke`), the `authenticate` internalMutation, and the revocation helpers. |
 | `convex/mcp/actor.ts` | Minting a token, finding a grant by its hash, and `resolveActor`. |
 | `convex/mcp/tools.ts` | The tool definitions and the `callTool` internalQuery. |
+| `convex/mcp/activity.ts` | The activity log: `record`, the owner's `list`, and the retention sweep. |
 | `convex/mcp/resolve.ts` | Argument parsing and the `resolve*` helpers that turn a name, id or link into a readable document. |
 | `convex/mcp/format.ts` | Text rendering of messages, times and permalinks, and the output caps. |
-| `convex/models/mcp.ts` | The `mcp_grants` table. |
+| `convex/models/mcp.ts` | The `mcp_grants` and `mcp_activity` tables. |
 | `convex/shared/authz.ts` | `grantTwofaSatisfied` and `canMemberReadResource`, the session-free authorization helpers. |
-| `src/features/mcp/` | The **AI assistants (MCP)** card on the account page. |
+| `src/features/mcp/` | The **Access tokens** and **Activity** tabs of the **AI assistants** page (`/cw/[workspaceId]/ai-assistants`, `?tab=activity` for the second). |
 
 ## The endpoint
 
@@ -80,13 +81,53 @@ Each `POST` runs three Convex functions in sequence:
      and may not be a valid Convex value (keys starting with `$`, for example).
    - The action passes in `now`.
    - It runs the tool and caps the output at 60,000 characters.
+   - It returns the text, `isError`, and a `target`: what the call read, in words
+     (see [The activity log](#the-activity-log)).
+4. **`activity.record`** (internalMutation, `convex/mcp/activity.ts`), back in
+   `mcpPost`. It writes the call to the owner's activity log **before** the answer
+   is returned, so nothing is served without a row. If `callTool` throws, the call
+   is logged as `failed` and the error goes on to the client as an internal error.
 
-A `401` always carries a
-`WWW-Authenticate: Bearer realm="sangria-mcp", error="invalid_token", …` challenge.
+A `401` carries a `WWW-Authenticate: Bearer realm="sangria-mcp"` challenge, plus
+`error="invalid_token"` when a token was sent.
 Its message is the same whether the token is unknown, expired, revoked or blocked, so a
 probe learns nothing about which. A `429` carries `Retry-After`.
 
 Tools run inside an **internalQuery**, so they can't write by construction.
+
+## The activity log
+
+Every `tools/call` for a known tool writes one `mcp_activity` row. Other methods
+(`tools/list`, `server/discover`, `initialize`, `ping`) and unknown tools don't, and
+neither do `401`s (no grant to attribute) or `429`s (writing on a flood would defeat
+the limit).
+
+| Field | Holds |
+| --- | --- |
+| `workspaceId`, `memberId`, `grantId` | Whose call it was. |
+| `tokenName`, `tokenHint` | Copied from the grant, so a row still reads right after the token is revoked. |
+| `tool` | The tool name. |
+| `target` | What the call read, in words: `#general`, `DM with Kenji Sato`, `thread in #design`, `"launch" in #general from Lena`. Each tool sets it through `setTarget` once it has resolved its references. A call refused before that records its string arguments instead, such as `channel: privA`. |
+| `outcome` | `ok`, `error` (an `isError` result: bad input or no access) or `failed` (the tool threw). |
+| `detail` | The error text for `error`. |
+| `arguments` | The request's arguments as JSON, cut to 1,000 characters. A paging `cursor` is replaced with `"(next page)"`. |
+| `summary` | How much came back, such as `30 messages, more available`. Set with `setResult`. |
+| `link` | An in-app path to what was read (a channel, conversation or thread), from `routes.*`. Only paths starting with a single `/` are stored, so the log never links off-site. |
+| `client` | The request's `User-Agent`, cut to 120 characters. |
+| `createdAt` | When it was logged. |
+
+The log never stores what a tool returned. Message text would outlive deletions and
+double the storage, so a row only says what was asked and how much came back.
+
+- **Who sees it.** `activity.list` is a `workspaceMemberQuery` that only reads the
+  caller's own rows (`by_member_created`, or `by_member_grant_created` to filter by
+  token), newest first and paginated. Admins have no view of it, because targets can
+  name a member's DMs and searches.
+- **Retention.** The `sweepMcpActivity` cron runs daily and deletes rows older than
+  30 days through `by_created`, in batches of 500, rescheduling while a full batch
+  comes back.
+- **Deletion.** Rows survive a token's revocation and a member's removal, until
+  retention removes them. Deleting the workspace deletes them in `cascadeDelete.ts`.
 
 ## The `mcp_grants` table
 
@@ -322,8 +363,15 @@ The `resolve*` helpers accept these references:
 1. **Define a `Tool`** in `convex/mcp/tools.ts`. It needs:
    - a snake_case `name`, a `title`, and a `description` written for a model;
    - `inputSchema: schema({ ... }, [required])` and `annotations: READ_ONLY`;
-   - `run({ ctx, actor, user, timeZone, now }, args)`, which returns a string.
+   - `run({ ctx, actor, user, timeZone, now, setTarget }, args)`, which returns a
+     string. Call `setTarget` with what the call reads, in words, once it's resolved,
+     and `setResult(summary, link?)` with how much came back and an in-app path from
+     `routes.*`. Add a verb for the tool to `mcpActivityLabel` in
+     `src/features/mcp/lib.ts` so the activity list reads as a sentence.
 2. **Parse arguments** with `optString`, `optLimit` and `optCursor` from `resolve.ts`.
+   Wrap a page read that takes a cursor in `pageWithCursor(cursor, () => …)`, so a
+   cursor the model made up or kept too long comes back as an input error instead of a
+   crash.
    They throw `ToolInputError`, which reaches the client as an `isError` result the
    model can act on. Throw `ToolInputError` yourself for any other input mistake.
 3. **Resolve references** with `resolveChannel`, `resolveMember`,
@@ -380,7 +428,13 @@ The suite covers:
   including the user's own DMs and people in their other workspaces. `read_thread`
   refuses a legacy reply whose root is out of reach, and leaves out replies stored
   outside the root's channel. DMs are readable by their participants only.
-  `get_context` and `find_people` have happy-path tests.
+  `get_context` and `find_people` have happy-path tests;
+- **activity log:** a tool call is logged with its target and client while other
+  methods and unknown tools aren't; it keeps the request, the result size and a link
+  but none of the content; a bad cursor is refused cleanly in every paging tool;
+  refused calls record their arguments; only the
+  owner can list their rows, per workspace, and rows outlive the token; the
+  retention sweep and workspace deletion remove them.
 
 For a new tool, add a happy path and a test that it can't reach another workspace's
 rows or a private channel's messages. Run `bun run test`.

@@ -23,9 +23,8 @@ An assistant signs in with a **personal access token**. A token works in one
 workspace: the one you create it in. To connect an assistant to another workspace,
 create a token there too.
 
-1. Open **Customize workspace → Account settings**. On the **Settings** tab, find
-   **AI assistants (MCP)**.
-2. Select **Create token**.
+1. Open **Customize workspace**, then select **AI assistants** in the sidebar.
+2. On the **Access tokens** tab, select **Create token**.
 3. Under **Name**, describe where you'll use it, for example "Claude Code on my
    laptop" (up to 60 characters).
 4. Under **Expires after**, choose **30 days**, **90 days** or **1 year**.
@@ -113,7 +112,8 @@ Very long messages are shortened.
 
 ## Revoke a token
 
-1. In **AI assistants (MCP)**, find the token and select **Revoke**.
+1. On the **AI assistants** page, open the **Access tokens** tab, find the token and
+   select **Revoke**.
 2. Select **Confirm**.
 
 The token stops working right away, and any client using it loses access.
@@ -123,8 +123,8 @@ Tokens are also revoked for you when:
 - you leave the workspace or are removed from it. Old tokens stay revoked even if
   you're added back later.
 - the workspace is deleted.
-- you select **Sign out of all other sessions** under **Active sessions** on the same
-  tab. This revokes all your tokens, in every workspace. The button is available only
+- you select **Sign out of all other sessions** under **Active sessions** in
+  **Account & profile**. This revokes all your tokens, in every workspace. The button is available only
   while you're signed in somewhere else too.
 
 If an admin makes you a guest in the workspace, your tokens there are revoked too,
@@ -134,6 +134,41 @@ A token stops working without being revoked when it expires.
 
 Creating and revoking tokens are recorded in the workspace's
 [audit log](/docs/help/account-and-security#audit-log).
+
+## See what your assistant did
+
+The **Activity** tab on the **AI assistants** page lists every request an assistant
+makes with your tokens, newest first and grouped by day. Each entry is one line saying
+what it did, for example **Read #general**, **Read DM with Kenji** or
+**Searched "launch" in #design**, with the time.
+
+A request the assistant wasn't allowed to make, or asked for wrongly, is marked
+**Refused**. One that broke on Sangria's side is marked **Failed**.
+
+Select an entry to see its details:
+
+| Detail | What it shows |
+| --- | --- |
+| **When** | The exact date and time. |
+| **Token** | The token it used, marked **(revoked)** if you've since revoked it. |
+| **Client** | The app that sent the request, when it names itself (for example `claude-code`). |
+| **Result** | How much came back, for example "30 messages, more available", or why it was refused. |
+| **Request** | Exactly what the assistant asked for: the tool and its settings. |
+
+When the request read a channel, DM or thread, **Open what it read** takes you there.
+
+The log records what was asked and how much came back, never the messages themselves,
+so a deleted message doesn't live on in it.
+
+Use the **All tokens** menu at the top of the tab to show one token only. Entries from
+a revoked token stay in the list, so you can still see what it did.
+
+Only you can see your activity; workspace admins can't. Entries are kept for 30 days.
+
+<Callout title="Spotted something you didn't do?">
+  If the list shows requests you don't recognise, revoke that token straight away.
+  Someone else may have it.
+</Callout>
 
 ## Troubleshooting
 

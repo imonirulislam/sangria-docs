@@ -139,6 +139,7 @@ backfill once — see [Deployment](/docs/developer/deployment).
 | `webauthn_login_challenges` | Passkey **sign-in** challenges already used to sign in, kept for their 5-minute TTL so a replay is refused. Challenges themselves are signed, not stored. |
 | `twofa_session_state` | Marks an auth session as having cleared the 2FA gate (via TOTP, or created by a passkey sign-in). |
 | `mcp_grants` | A member's read-only personal access token for the [MCP server](/docs/developer/mcp): `tokenHash` (never the plaintext), `tokenHint`, `expiresAt`, `lastUsedAt`, and `twofaCleared` (whether the account had 2FA on when it was minted). |
+| `mcp_activity` | One row per MCP tool call, shown only to the token's owner: the tool, what it read (`target`), the outcome, the client and a copy of the token's name. Kept 30 days. |
 | `account_reauth_state` | Short-lived per-session "step-up" marker: the session re-confirmed a password / TOTP just before a sensitive change (adding a passkey). |
 
 ## Conventions across the schema
