@@ -39,15 +39,24 @@ lives — is documented in one place. See
 
 ## Sign-in history
 
-Review your recent sign-ins to spot anything you don't recognize. Each entry shows:
+Review your sign-ins to spot anything you don't recognize. Open **Customize workspace**,
+then **Account & profile**, and select the **Access Logs** tab.
 
+Sign-ins are listed newest first and grouped by day, one line each, for example
+**Signed in with Passkey**. **Failed sign-in attempts** on your account are recorded too,
+marked **Failed**, so you can tell if someone is trying to get in.
+
+Select an entry to see its details:
+
+- **When** — the exact date and time.
 - **Method** — a password, a passkey, or a social sign-in (Google, Microsoft, Apple, GitHub, GitLab).
+- **Result** — whether it signed in or failed.
 - **Device** — the browser or app used.
 - **IP address** — where the sign-in came from.
-- **Approximate location** — derived from the IP address.
+- **Location** — approximate, derived from the IP address.
 
-**Failed sign-in attempts** on your account are recorded too, so you can tell if
-someone is trying to get in.
+The browser reports the device, IP address and location, so treat them as a guide rather
+than proof. Use **Load more** at the bottom of the list to see older entries.
 
 <Callout type="warn" title="See something you don't recognize?">
   If a sign-in or a failed attempt doesn't look like you, change your password and
@@ -179,6 +188,8 @@ admin-relevant actions across the workspace. It captures:
 - **Channel** create, update, and delete.
 - **Admin message edits and deletes.**
 - **Integration changes.**
+- **AI assistant (MCP) tokens** created and revoked. See
+  [AI assistants (MCP)](/docs/help/ai-assistants).
 
 Each entry shows **who did it**, the **target** of the action, and **when** it
 happened. Names are captured at the time of the action, so old entries still read

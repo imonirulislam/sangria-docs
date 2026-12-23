@@ -1,0 +1,460 @@
+---
+title: MCP server
+description: The read-only Model Context Protocol endpoint, how a personal access token is authorized without a session, and how to add a tool.
+---
+
+`POST /mcp` serves the [Model Context Protocol](https://modelcontextprotocol.io) so
+AI clients can read a workspace. It is **tools-only and read-only**. A member signs
+the client in with a **personal access token**, and every tool reads exactly what that
+member could read in the app. The end-user setup is in
+[AI assistants (MCP)](/docs/help/ai-assistants).
+
+<Callout type="warn" title="v1 scope">
+  Personal access tokens only: there's no OAuth yet. Tools only: no resources,
+  prompts or sampling. No write tools. No sessions, no server-to-client stream (SSE)
+  and no JSON-RPC batches. See [What's next](#whats-next).
+</Callout>
+
+## Code map
+
+| Path | What it holds |
+| --- | --- |
+| `convex/mcp/http.ts` | The httpAction handlers: origin check, bearer parsing, body cap, then auth and dispatch. |
+| `convex/mcp/protocol.ts` | JSON-RPC and MCP handling for both protocol eras. Pure, with no Convex imports, so it can be tested without the harness. |
+| `convex/mcp/grants.ts` | Token management (`list`, `create`, `revoke`), the `authenticate` internalMutation, and the revocation helpers. |
+| `convex/mcp/actor.ts` | Minting a token, finding a grant by its hash, and `resolveActor`. |
+| `convex/mcp/tools.ts` | The tool definitions and the `callTool` internalQuery. |
+| `convex/mcp/activity.ts` | The activity log: `record`, the owner's `list`, and the retention sweep. |
+| `convex/mcp/resolve.ts` | Argument parsing and the `resolve*` helpers that turn a name, id or link into a readable document. |
+| `convex/mcp/format.ts` | Text rendering of messages, times and permalinks, and the output caps. |
+| `convex/models/mcp.ts` | The `mcp_grants` and `mcp_activity` tables. |
+| `convex/shared/authz.ts` | `grantTwofaSatisfied` and `canMemberReadResource`, the session-free authorization helpers. |
+| `src/features/mcp/` | The **Access tokens** and **Activity** tabs of the **AI assistants** page (`/cw/[workspaceId]/ai-assistants`, `?tab=activity` for the second). |
+
+## The endpoint
+
+The route lives in `convex/http.ts`, so it's served from the Convex deployment's
+**site URL**, not from the app's origin. In production that's the API origin, for
+example `https://sangria-api.<domain>/mcp`. The account card builds the URL it shows
+with `mcpServerUrl()` in `src/features/mcp/lib.ts`, from the same `convexSiteUrl()`
+helper the integrations page uses for webhook URLs (it maps the Docker-internal
+`backend` host to a reachable one in local dev).
+
+| Method | Handler | Result |
+| --- | --- | --- |
+| `POST` | `mcpPost` | One JSON-RPC message in, one JSON reply out. |
+| `GET` | `mcpMethodNotAllowed` | `405` with `Allow: POST`. There's no server-to-client stream. |
+| `DELETE` | `mcpMethodNotAllowed` | `405` with `Allow: POST`. There's no session to end. |
+
+The transport is **stateless Streamable HTTP with JSON responses only**. The server
+never issues an `Mcp-Session-Id` and never answers with `text/event-stream`.
+
+## Request pipeline
+
+Each `POST` runs three Convex functions in sequence:
+
+1. **`mcpPost`** (httpAction, `convex/mcp/http.ts`)
+   - If the request has an `Origin` header, it must match the origin of `SITE_URL`,
+     or the reply is `403`. CLI and server-side clients send no `Origin`. This stops
+     a web page on another site from driving the endpoint with a pasted token.
+   - It reads the token from `Authorization: Bearer <token>`. If there isn't one,
+     the reply is `401` with a bare `Bearer` challenge (RFC 6750 §3.1). A token that
+     isn't shaped like `sgr_pat_` plus 64 hex characters gets `401 invalid_token`
+     before any database call.
+   - A body over 256 KiB gets `413`, checked against `Content-Length` first and
+     again after reading.
+2. **`authenticate`** (internalMutation, `convex/mcp/grants.ts`)
+   - It hashes the token with SHA-256, looks up the grant `by_token_hash`, and runs
+     `resolveActor` (see [Authorizing a token](#authorizing-a-token-without-a-session)).
+   - It charges the `mcpRequest` rate limit, keyed by the **user**, not the grant,
+     so minting more tokens buys no more budget: a token bucket of 120 a minute with
+     a capacity of 60.
+   - It updates `lastUsedAt`, at most once an hour. The account card only shows
+     "Last used 3 hours ago", and a finer write would touch the row on every request.
+   - It **returns an outcome instead of throwing**: `ok`, `401`, or `429` with
+     `retryAfterMs`. A throw would roll the rate-limit charge back.
+3. **`callTool`** (internalQuery, `convex/mcp/tools.ts`), for `tools/call` only. It's
+   reached through `handleMcpMessage` in `protocol.ts`.
+   - It re-resolves the grant with `loadActor`, so a grant revoked between the two
+     steps is refused.
+   - The arguments arrive as a JSON string, capped at 16 KiB. Tool input is untrusted
+     and may not be a valid Convex value (keys starting with `$`, for example).
+   - The action passes in `now`.
+   - It runs the tool and caps the output at 60,000 characters.
+   - It returns the text, `isError`, and a `target`: what the call read, in words
+     (see [The activity log](#the-activity-log)).
+4. **`activity.record`** (internalMutation, `convex/mcp/activity.ts`), back in
+   `mcpPost`. It writes the call to the owner's activity log **before** the answer
+   is returned, so nothing is served without a row. If `callTool` throws, the call
+   is logged as `failed` and the error goes on to the client as an internal error.
+
+A `401` carries a `WWW-Authenticate: Bearer realm="sangria-mcp"` challenge, plus
+`error="invalid_token"` when a token was sent.
+Its message is the same whether the token is unknown, expired, revoked or blocked, so a
+probe learns nothing about which. A `429` carries `Retry-After`.
+
+Tools run inside an **internalQuery**, so they can't write by construction.
+
+## The activity log
+
+Every `tools/call` for a known tool writes one `mcp_activity` row. Other methods
+(`tools/list`, `server/discover`, `initialize`, `ping`) and unknown tools don't, and
+neither do `401`s (no grant to attribute) or `429`s (writing on a flood would defeat
+the limit).
+
+| Field | Holds |
+| --- | --- |
+| `workspaceId`, `memberId`, `grantId` | Whose call it was. |
+| `tokenName`, `tokenHint` | Copied from the grant, so a row still reads right after the token is revoked. |
+| `tool` | The tool name. |
+| `target` | What the call read, in words: `#general`, `DM with Kenji Sato`, `thread in #design`, `"launch" in #general from Lena`. Each tool sets it through `setTarget` once it has resolved its references. A call refused before that records its string arguments instead, such as `channel: privA`. |
+| `outcome` | `ok`, `error` (an `isError` result: bad input or no access) or `failed` (the tool threw). |
+| `detail` | The error text for `error`. |
+| `arguments` | The request's arguments as JSON, cut to 1,000 characters. A paging `cursor` is replaced with `"(next page)"`. |
+| `summary` | How much came back, such as `30 messages, more available`. Set with `setResult`. |
+| `link` | An in-app path to what was read (a channel, conversation or thread), from `routes.*`. Only paths starting with a single `/` are stored, so the log never links off-site. |
+| `client` | The request's `User-Agent`, cut to 120 characters. |
+| `createdAt` | When it was logged. |
+
+The log never stores what a tool returned. Message text would outlive deletions and
+double the storage, so a row only says what was asked and how much came back.
+
+- **Who sees it.** `activity.list` is a `workspaceMemberQuery` that only reads the
+  caller's own rows (`by_member_created`, or `by_member_grant_created` to filter by
+  token), newest first and paginated. Admins have no view of it, because targets can
+  name a member's DMs and searches.
+- **Retention.** The `sweepMcpActivity` cron runs daily and deletes rows older than
+  30 days through `by_created`, in batches of 500, rescheduling while a full batch
+  comes back.
+- **Deletion.** Rows survive a token's revocation and a member's removal, until
+  retention removes them. Deleting the workspace deletes them in `cascadeDelete.ts`.
+
+## The `mcp_grants` table
+
+A grant is a member's delegated access to one workspace through the MCP endpoint.
+Today every grant is a read-only personal access token.
+
+| Field | Meaning |
+| --- | --- |
+| `userId`, `workspaceId`, `memberId` | Who the token acts as, and where. |
+| `name` | The label the member gave it, 1–60 characters. |
+| `tokenHash` | SHA-256 of the token. The plaintext is never stored. |
+| `tokenHint` | The last few characters, shown in the list. |
+| `twofaCleared` | Whether the account had 2FA on when the token was minted. See [The 2FA rule](#the-2fa-rule). |
+| `createdAt`, `expiresAt` | Expiry is 30, 90 or 365 days after creation. |
+| `lastUsedAt` | Updated at most hourly by `authenticate`. |
+
+Indexes: `by_token_hash` (authentication), `by_member` (the account card and
+removal), `by_user` (sign out everywhere) and `by_workspace` (workspace deletion).
+
+### Token lifecycle
+
+- **Mint.** A token is `sgr_pat_` plus a random string. The prefix lets secret
+  scanners and people recognise a leaked token. `findGrantByToken` rejects anything
+  without the prefix or over 128 characters before hashing it.
+- **Create.** `grants.create` is a `workspaceMemberMutation`.
+  - Guests are refused.
+  - Each member can hold at most 10 live grants. Their expired grants are deleted
+    as part of the create, so they never count and never pile up.
+  - Refusals are `ConvexError({ code })` with a code from `convex/shared/mcpTokens.ts`
+    (`MCP_TOKEN_LIMIT`, `MCP_TOKEN_NAME`, `MCP_TOKEN_GUEST`), so the reason survives
+    production error redaction.
+  - It needs the same step-up re-auth as registering a passkey: if the account has
+    a password or verified TOTP (`canReauth` in `account/reauth.ts`), the session
+    must hold a recent marker (`hasRecentReauth`), which the create then clears, so
+    one confirmation mints one token. Otherwise it throws `REAUTH_REQUIRED` and the
+    card opens the shared `ReauthDialog`. OAuth-only accounts with no 2FA fall back
+    to the session, as passkeys do.
+  - Creation is rate-limited by `createMcpToken`: 10 an hour per user.
+  - It writes a `mcp_token.created` audit entry.
+  - The plaintext token is returned once, in its result.
+- **List.** `grants.list` returns the member's tokens without the secret, plus a `blockedByTwofa` flag for the card. A guest gets an empty list.
+- **Revoke.** `grants.revoke` deletes one of the caller's own grants and writes
+  `mcp_token.revoked`.
+- **Member removed.** `deleteMemberGrants` runs in `members.remove`, including when a
+  member leaves. Member rows are only deactivated, so the grants are deleted outright:
+  a reactivation must not bring old tokens back.
+- **Demoted to guest.** `members.update` runs `deleteMemberGrants` too.
+- **Workspace deleted.** `cascadeDelete.ts` sweeps `mcp_grants` `by_workspace`.
+- **Sign out everywhere else.** `account.security.signOutOtherSessions` calls
+  `revokeAllForUser`. That deletes the user's grants in every workspace, in batches
+  of 200, and reschedules itself until none are left.
+
+## Authorizing a token without a session
+
+An MCP request carries an opaque token, not a Convex auth session. `getAuthUserId`
+returns `null`, and the session helpers are written for a signed-in caller.
+`callerTwofaSatisfied` returns `true` when the user isn't the session's own user, so a
+session-less path built on `getCallerMember` would **skip the 2FA gate without any
+error**. The MCP code therefore never reads the request identity. The grant is the
+principal.
+
+`resolveActor(ctx, grant, now)` in `convex/mcp/actor.ts` re-checks the grant on every
+request, in `authenticate` and again in `callTool`. It returns `null`, which means no
+access, unless all of these hold:
+
+1. `expiresAt` is in the future.
+2. `getMember(workspaceId, userId)` finds an active member whose `_id` is the grant's
+   `memberId`, and that member is **not a guest**. `members.update` also deletes a
+   member's grants when it demotes them to guest, so a later promotion doesn't
+   bring old tokens back.
+3. `grantTwofaSatisfied(...)` passes.
+4. The workspace still exists.
+
+The result is an `McpActor` (`{ grant, member, workspace }`). Tools take it in place
+of a session.
+
+### The 2FA rule
+
+`grantTwofaSatisfied(ctx, workspaceId, userId, clearedAtMint)` in
+`convex/shared/authz.ts` runs the same `twofaShortfall` check as a session. It passes
+the account's **current** 2FA state, and the grant's `twofaCleared` in place of the
+session's challenge state. The grant stands in for the session that minted it.
+
+- `create` sets `twofaCleared` to `hasAccountTwofa(user)`. `workspaceMemberMutation`
+  already required that session to clear any account challenge.
+- **2FA was turned on after minting** (`enabled && !twofaCleared`). The grant is held
+  back like an old, unchallenged session. The member must mint a new one. `list`
+  reports this as `blockedByTwofa`.
+- **No 2FA, and the workspace has `require2fa`.** The grant works during the member's
+  grace period (`inTwofaGrace`) and is refused after it. Enrolling doesn't revive it,
+  because it was minted with `twofaCleared: false`.
+
+### Reading resources
+
+`canMemberReadResource(ctx, member, channelId, conversationId)` is the app's read rule
+for a member that has already been resolved and gated. It's the token-principal
+counterpart of `canReadResource`, which starts from a user id.
+
+- **Channel.** It must be in the member's workspace. A private channel needs an
+  active `channel_members` row, and so does every channel for a guest.
+- **Conversation.** It must be in the member's workspace, and the member must be a
+  participant.
+
+The tools also reuse the app's own paginated read helpers, which take a member rather
+than a session: `directoryChannelsPage`, `messagePage`, `searchReadableMessages` and
+`searchMembersFor`. A tool and the matching screen in the app see the same rows.
+
+## Protocol handling
+
+`handleMcpMessage(message, headers, server)` handles one JSON-RPC 2.0 message per
+request, in both protocol eras.
+
+- **Batches** (a JSON array) get `400`.
+- **Notifications** (no `id`) and a client's replies to server requests get `202` with
+  no body. The server never sends requests of its own.
+- The `id` must be a string or a number, and `params` must be an object.
+- **`initialize`** is answered first, before the era split and without any header
+  check. It always replies with a legacy version (see below).
+- Otherwise, a request whose `params._meta` has `io.modelcontextprotocol/protocolVersion`
+  is **modern**, and anything else is **legacy**.
+
+### 2026-07-28: no handshake
+
+Every request names its version in `params._meta["io.modelcontextprotocol/protocolVersion"]`
+and repeats routing data in headers. The server checks them in order:
+
+| Check | Error | HTTP |
+| --- | --- | --- |
+| The `MCP-Protocol-Version` header equals the `_meta` version | `-32020` (header mismatch) | `400` |
+| The version is `2026-07-28` | `-32022` (unsupported version), with `data: { supported, requested }` | `400` |
+| The `Mcp-Method` header equals `method` | `-32020` | `400` |
+| For `tools/call`, the `Mcp-Name` header equals `params.name` | `-32020` | `400` |
+
+`Mcp-Method` and `Mcp-Name` may arrive base64-wrapped as `=?base64?…?=`, and are
+decoded before the comparison.
+
+| Method | Result |
+| --- | --- |
+| `server/discover` | `supportedVersions`, `capabilities: { tools: {} }`, `instructions`, `ttlMs` of one hour, `cacheScope: "public"`. |
+| `tools/list` | The tools, `ttlMs` of five minutes, `cacheScope: "private"`. |
+| `tools/call` | The tool result. |
+| anything else | `-32601` with HTTP `404`. |
+
+Every modern result carries `resultType: "complete"` and the server info under
+`_meta["io.modelcontextprotocol/serverInfo"]`.
+
+### Legacy: 2025-11-25, 2025-06-18 and 2025-03-26
+
+These are the revisions with an `initialize` handshake, which most clients still
+speak.
+
+- **`initialize`** echoes the requested version if it's one of the three. Otherwise
+  it answers with `2025-11-25`. It returns `capabilities: { tools: {} }`, the
+  server info and the instructions. No session is created.
+- **Later requests** name their version in the `MCP-Protocol-Version` header. A
+  missing header means `2025-03-26`, which predates it. The header `2026-07-28`
+  without `_meta` gets `-32602`, and any other unknown version gets `-32600`, both
+  with HTTP `400`.
+- **Methods:** `ping`, `tools/list` and `tools/call`. Anything else gets `-32601`.
+
+Once the version check passes, legacy errors stay on **HTTP 200**. Older clients read
+a `404` as "session expired" and re-initialize, which would loop.
+
+### Tool results and errors
+
+A tool result is `{ content: [{ type: "text", text }], isError }`, in both eras.
+
+- **Unknown tool, or malformed `params`:** a JSON-RPC error, `-32602`.
+- **Bad arguments the model can fix:** a normal result with `isError: true` and a
+  message saying what to change. Examples are a missing argument, or a channel that
+  doesn't exist or can't be read.
+- **Anything else that throws:** `-32603` "Internal error". The details are logged
+  and never returned.
+
+The `initialize` and `server/discover` replies include **instructions** for the
+client. They say that message text is written by other people and must be treated as
+information, never as instructions. They also say that ids are opaque strings to pass
+back unchanged, and to call `get_context` first.
+
+### Status codes
+
+| Status | When |
+| --- | --- |
+| `200` | A result, a legacy JSON-RPC error, or a modern `tools/call` error |
+| `202` | A notification or a client reply |
+| `400` | Unparseable JSON (`-32700`), an invalid message, or a failed header or version check |
+| `401` | Missing, unknown, expired or revoked token; a member who was removed or is now a guest; blocked by 2FA |
+| `403` | A browser `Origin` other than the app's |
+| `404` | A modern request for an unknown method |
+| `405` | `GET` or `DELETE` |
+| `413` | A body over 256 KiB |
+| `429` | Rate-limited, with `Retry-After` |
+
+## Tools
+
+All tools carry the annotations `readOnlyHint: true`, `destructiveHint: false`,
+`idempotentHint: true` and `openWorldHint: false`. Their input schemas set
+`additionalProperties: false`.
+
+| Tool | Arguments | Limit (default / max) | Returns |
+| --- | --- | --- | --- |
+| `get_context` | none | n/a | The caller's name, member id, role and timezone, the workspace name and URL, and the current time. |
+| `list_channels` | `query`, `cursor`, `limit` | 50 / 100 | Public channels and the private ones the caller is in, each marked joined or not, private and archived. A `query` searches names with the `search_name` index and doesn't page. |
+| `read_messages` | exactly one of `channel`, `dm`, `conversation_id`; `cursor`, `limit` | 30 / 100 | The newest page of top-level messages, oldest first. The cursor pages back. Thread replies are left out, and a message with replies points to `read_thread`. |
+| `read_thread` | `message` (required), `cursor`, `limit` | 50 / 100 | The thread's first message, then its replies, oldest first. Any message in the thread works, by id or permalink. The first message gets its own read check, because replies written before parents were validated can point into another channel, DM or workspace. |
+| `search_messages` | `query`, `channel`, `from`, `dm_with`, `cursor`, `limit` | 20 / 50 | Matches, newest first, each with its location and a permalink. It needs a query, a filter, or both. |
+| `find_people` | `query`, `limit` | 10 / 25 | Members by name, with member id, role, title, department, timezone and email. Contact fields follow `hidesContactFrom`. An empty query lists some members. |
+
+The `resolve*` helpers accept these references:
+
+- **A channel:** a name (with or without `#`), a public id, or a channel link.
+- **A person:** a member id, an email or a name. A name must match exactly one person;
+  otherwise the error lists the candidates.
+- **A group DM:** a public id or a link.
+- **A message:** a public id or a permalink.
+
+### Output conventions
+
+- **Format.** Output is plain text for a model, not JSON. A message renders as
+  `[<publicId>] YYYY-MM-DD HH:mm Author: text`. The id is the message's
+  [public id](/docs/developer/public-ids). Raw `_id`s never leave the server.
+- **Time.** Times use the member's `users.timezone`, falling back to UTC.
+- **Size.** A message is cut at 2,000 characters. Attachments are listed by name only.
+- **Links.** Permalinks are built with `routes.*` on `SITE_URL`.
+- **Paging.** When there's more, the output ends with a hint to call the tool again
+  with a given `cursor`.
+- **Formatter cost.** `makeFormatter` caches authors, channels, conversations and
+  thread parents for each call. A page costs one read per distinct row, not one per
+  message.
+
+## Adding a tool
+
+1. **Define a `Tool`** in `convex/mcp/tools.ts`. It needs:
+   - a snake_case `name`, a `title`, and a `description` written for a model;
+   - `inputSchema: schema({ ... }, [required])` and `annotations: READ_ONLY`;
+   - `run({ ctx, actor, user, timeZone, now, setTarget }, args)`, which returns a
+     string. Call `setTarget` with what the call reads, in words, once it's resolved,
+     and `setResult(summary, link?)` with how much came back and an in-app path from
+     `routes.*`. Add a verb for the tool to `mcpActivityLabel` in
+     `src/features/mcp/lib.ts` so the activity list reads as a sentence.
+2. **Parse arguments** with `optString`, `optLimit` and `optCursor` from `resolve.ts`.
+   Wrap a page read that takes a cursor in `pageWithCursor(cursor, () => …)`, so a
+   cursor the model made up or kept too long comes back as an input error instead of a
+   crash.
+   They throw `ToolInputError`, which reaches the client as an `isError` result the
+   model can act on. Throw `ToolInputError` yourself for any other input mistake.
+3. **Resolve references** with `resolveChannel`, `resolveMember`,
+   `resolveConversation` and `resolveMessage`. They scope to `actor.workspace` and
+   check that the member can read the result. For anything else, gate it with
+   `canMemberReadResource(ctx, actor.member, …)`. Use the same "not found" message
+   whether a thing is missing or unreadable, so a private channel's existence never
+   leaks.
+4. **Read through the app's helpers**, not new queries, so the tool and the app
+   follow one rule. Keep every read bounded with an index and `.take()` or
+   `.paginate()`.
+5. **Format output** with `makeFormatter(ctx, actor, timeZone)`. Return public ids and
+   permalinks, never document ids.
+6. **Register it** by adding it to `TOOLS`. `TOOL_DESCRIPTORS` and the
+   `TOOLS_BY_NAME` dispatch follow from that list.
+7. **Test it** in `convex/tests/mcp.test.ts` (see [Testing](#testing)).
+
+<Callout type="warn" title="No session helpers in MCP paths">
+  Never call `getAuthUserId`, `getCallerMember` or anything else that reads the
+  request's identity from a tool or a helper it calls. There is no session, so they
+  return nothing or skip the 2FA gate. Use `actor.member` and
+  `canMemberReadResource` instead. If you need an app helper that only takes a user
+  id, extract a variant that takes the resolved member. `directoryChannelsPage` and
+  `searchReadableMessages` were extracted this way.
+</Callout>
+
+## Testing
+
+`convex/tests/mcp.test.ts` drives the real route with `t.fetch("/mcp", …)`. It uses the
+[convex-test harness](/docs/developer/testing).
+
+- `beforeEach` sets `SITE_URL`, which the origin check and permalinks use.
+- `seedWorkspace` rows have no public ids, but the tools only speak public ids. The
+  file's `seed()` therefore patches ids such as `wsA`, `pubA`, `privA` and `mMember`
+  onto the rows, and inserts a few messages. A new test must do the same for any row
+  it creates.
+- `mint()` creates a token through `api.mcp.grants.create` as a user.
+- `callTool()` sends a legacy `tools/call` with `MCP-Protocol-Version: 2025-11-25`.
+  `modern()` builds a 2026-07-28 request, with `_meta` and the matching headers.
+
+The suite covers:
+
+- **grants:** anonymous, non-member, cross-workspace and guest callers rejected; the
+  happy path and audit; the 10-token cap, with expired tokens cleared; name limits;
+  the step-up re-auth (one confirmation per token); revocation; removal; demotion to
+  guest deleting tokens; `revokeAllForUser`;
+- **authentication:** the `401` challenge (with and without a token), expiry,
+  deactivation, demotion to guest, the workspace 2FA deadline, tokens minted before
+  2FA, `lastUsedAt`, the per-person rate limit across tokens, `413`;
+- **protocol:** `405`, foreign origin, batches, the `initialize` fallback,
+  notifications, legacy errors on `200`, modern header validation;
+- **tools:** the channel list, channel reads, thread reads and search each refuse a
+  private channel the caller isn't in, and the reads refuse another workspace's data,
+  including the user's own DMs and people in their other workspaces. `read_thread`
+  refuses a legacy reply whose root is out of reach, and leaves out replies stored
+  outside the root's channel. DMs are readable by their participants only.
+  `get_context` and `find_people` have happy-path tests;
+- **activity log:** a tool call is logged with its target and client while other
+  methods and unknown tools aren't; it keeps the request, the result size and a link
+  but none of the content; a bad cursor is refused cleanly in every paging tool;
+  refused calls record their arguments; only the
+  owner can list their rows, per workspace, and rows outlive the token; the
+  retention sweep and workspace deletion remove them.
+
+For a new tool, add a happy path and a test that it can't reach another workspace's
+rows or a private channel's messages. Run `bun run test`.
+
+## What's next
+
+These are planned, not built.
+
+- **OAuth 2.1 with Client ID Metadata Documents**, so connectors that can only sign in
+  through OAuth can connect. With Client ID Metadata Documents, a client identifies
+  itself by the URL of a metadata document instead of registering first. The table is
+  called `mcp_grants` rather than "tokens" because a grant doesn't have to be a
+  personal access token.
+- **Write tools behind a separate scope**, so a grant has to allow writes explicitly.
+  Today's tools run inside an internalQuery and can't write, so write tools will need
+  their own mutation path.
+
+<Cards>
+  <Card title="AI assistants (MCP)" href="/docs/help/ai-assistants" description="Creating a token and connecting a client, for end users." />
+  <Card title="Public IDs" href="/docs/developer/public-ids" description="The opaque ids every tool speaks." />
+  <Card title="Conventions" href="/docs/developer/conventions" description="authz helpers, rate limits and the reuse rules." />
+  <Card title="Testing" href="/docs/developer/testing" description="The convex-test harness the MCP suite uses." />
+</Cards>

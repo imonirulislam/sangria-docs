@@ -1,0 +1,230 @@
+---
+title: AI assistants (MCP)
+description: Connect an AI assistant to your workspace so it can read channels, DMs, threads and people with your access.
+---
+
+Sangria runs an **MCP server**. MCP (Model Context Protocol) is an open standard that
+AI tools use to connect to other apps. Connect an assistant such as Claude Code or
+Cursor, and you can ask it things like "summarise what happened in #launch this
+week" or "find the thread where we agreed on pricing". It looks the answer up in
+your workspace for you.
+
+The assistant reads your workspace **as you**. It sees the channels, direct messages
+and people you can see, and nothing else. It can't post, react or change anything.
+
+<Callout title="Members only">
+  Guests can't create access tokens. Every member can, in any workspace they belong
+  to.
+</Callout>
+
+## Create an access token
+
+An assistant signs in with a **personal access token**. A token works in one
+workspace: the one you create it in. To connect an assistant to another workspace,
+create a token there too.
+
+1. Open **Customize workspace**, then select **AI assistants** in the sidebar.
+2. On the **Access tokens** tab, select **Create token**.
+3. Under **Name**, describe where you'll use it, for example "Claude Code on my
+   laptop" (up to 60 characters).
+4. Under **Expires after**, choose **30 days**, **90 days** or **1 year**.
+5. Select **Create token**.
+6. If your account has a password or two-factor authentication, **Confirm it's you**
+   asks for your password or a current authenticator code. Enter it and select
+   **Confirm**. This is the same check as adding a passkey, and it's asked again for
+   each token.
+7. In **Copy your token now**, copy what you need: the **Token** itself, the ready-made
+   **Claude Code command**, or the **Other MCP clients (JSON config)**. Then select
+   **Done**.
+
+<Callout type="warn" title="The token is shown only once">
+  Sangria stores only a fingerprint of the token, so it can't show it to you again.
+  If you lose it, revoke it and create a new one. Tokens start with `sgr_pat_`.
+</Callout>
+
+The card also shows the **Server URL** your assistant connects to. It ends in `/mcp`.
+Use **Copy** next to it if you're setting up a client by hand.
+
+You can have up to **10 tokens** in a workspace. Expired tokens don't count, and they're
+cleared away the next time you create one. Each token in the list shows its name, its last few characters, when
+it was created and last used, and when it expires.
+
+## Connect Claude Code
+
+The **Claude Code command** from the token dialog is ready to paste into a terminal.
+It looks like this:
+
+```bash
+claude mcp add --transport http sangria <server URL> --header "Authorization: Bearer <token>"
+```
+
+Replace `<server URL>` with the **Server URL** from the card, and `<token>` with your
+token. Then ask Claude Code about your workspace.
+
+<Callout title="Keep the token out of shared config">
+  Add the server for yourself only. Don't use `--scope project`: that writes the
+  token into a `.mcp.json` file that is meant to be committed and shared.
+</Callout>
+
+## Connect another MCP client
+
+Most clients that support remote (HTTP) MCP servers take a config like the
+**Other MCP clients (JSON config)** block from the token dialog:
+
+```json
+{
+  "mcpServers": {
+    "sangria": {
+      "type": "http",
+      "url": "<server URL>",
+      "headers": { "Authorization": "Bearer <token>" }
+    }
+  }
+}
+```
+
+Field names vary a little between clients, so check your client's documentation for
+where this goes. The client must be able to send a custom `Authorization` header.
+
+## What the assistant can do
+
+| It can | Details |
+| --- | --- |
+| Know who you are | Your name, role and timezone, the workspace, and the current time. |
+| List channels | Every public channel, plus the private channels you're in. It can filter by name. |
+| Read a channel, DM or group DM | Recent messages, and older ones page by page. Thread replies are read separately. |
+| Read a thread | The first message and its replies, from a message link or id. |
+| Search messages | By words, and narrowed to a channel, a sender, or your DM with someone. |
+| Find people | By name, with their title, department, timezone and the contact details you'd see in the app. |
+
+Times are shown in your timezone, from your profile. Results include links that open
+the channel, DM, thread or message in Sangria.
+
+### What it can't do
+
+- **Change anything.** Access is read-only. It can't post, edit, delete, react, join
+  channels or mark anything as read.
+- **See more than you can.** Private channels you're not in, DMs you're not part of,
+  and other workspaces are out of reach.
+- **Open files.** It sees file names, not what's inside them.
+
+Very long messages are shortened.
+
+## Revoke a token
+
+1. On the **AI assistants** page, open the **Access tokens** tab, find the token and
+   select **Revoke**.
+2. Select **Confirm**.
+
+The token stops working right away, and any client using it loses access.
+
+Tokens are also revoked for you when:
+
+- you leave the workspace or are removed from it. Old tokens stay revoked even if
+  you're added back later.
+- the workspace is deleted.
+- you select **Sign out of all other sessions** under **Active sessions** in
+  **Account & profile**. This revokes all your tokens, in every workspace. The button is available only
+  while you're signed in somewhere else too.
+
+If an admin makes you a guest in the workspace, your tokens there are revoked too,
+and they stay gone if you're made a member again.
+
+A token stops working without being revoked when it expires.
+
+Creating and revoking tokens are recorded in the workspace's
+[audit log](/docs/help/account-and-security#audit-log).
+
+## See what your assistant did
+
+The **Activity** tab on the **AI assistants** page lists every request an assistant
+makes with your tokens, newest first and grouped by day. Each entry is one line saying
+what it did, for example **Read #general**, **Read DM with Kenji** or
+**Searched "launch" in #design**, with the time.
+
+A request the assistant wasn't allowed to make, or asked for wrongly, is marked
+**Refused**. One that broke on Sangria's side is marked **Failed**.
+
+Select an entry to see its details:
+
+| Detail | What it shows |
+| --- | --- |
+| **When** | The exact date and time. |
+| **Token** | The token it used, marked **(revoked)** if you've since revoked it. |
+| **Client** | The app that sent the request, when it names itself (for example `claude-code`). |
+| **Result** | How much came back, for example "30 messages, more available", or why it was refused. |
+| **Request** | Exactly what the assistant asked for: the tool and its settings. |
+
+When the request read a channel, DM or thread, **Open what it read** takes you there.
+
+The log records what was asked and how much came back, never the messages themselves,
+so a deleted message doesn't live on in it.
+
+Use the **All tokens** menu at the top of the tab to show one token only. Entries from
+a revoked token stay in the list, so you can still see what it did.
+
+Only you can see your activity; workspace admins can't. Entries are kept for 30 days.
+
+<Callout title="Spotted something you didn't do?">
+  If the list shows requests you don't recognise, revoke that token straight away.
+  Someone else may have it.
+</Callout>
+
+## Troubleshooting
+
+### The assistant gets a 401 error
+
+A 401 means Sangria didn't accept the token. Usually it's one of these:
+
+- The token was copied wrongly, or the header is missing `Bearer` in front of it.
+- The token has expired. Its row shows **Expired**.
+- The token was revoked, or you were removed from the workspace.
+- You're now a guest in the workspace.
+- Two-factor authentication is blocking it (see below).
+
+The fix is the same in each case: create a new token and update your client.
+
+### Two-factor authentication
+
+- **You turned on 2FA after creating the token.** The token stops working, and its
+  row says **Created before you turned on 2FA. Create a new token.** Tokens you
+  create while 2FA is on keep working.
+- **The workspace requires 2FA and you haven't set it up.** Your tokens keep working
+  during the grace period. After the deadline they stop. Set up 2FA, then create a
+  new token: the old one stays blocked, because it was created before 2FA was on.
+
+See [Two-factor authentication](/docs/help/account-and-security#two-factor-authentication)
+for setting it up.
+
+### "Rate limit exceeded"
+
+You can make up to 120 requests a minute, and up to 60 in a quick burst. The limit
+covers all your tokens together, so a second token doesn't add more. When an
+assistant goes over, its client is told how long to wait. Ask for fewer
+items at once, or wait a minute.
+
+### The client can't connect at all
+
+- Check that the URL is the **Server URL** from the card, ending in `/mcp`.
+- Choose the **HTTP** transport (sometimes called "Streamable HTTP"). Clients that
+  only support the older SSE transport can't connect.
+- The client must send the token in an `Authorization` header. Clients that can only
+  connect through an OAuth sign-in can't connect yet.
+
+## Stay safe
+
+- **Treat a token like a password.** It reads everything you can read in the
+  workspace. Don't paste it into chat, commit it to a repository or share it.
+- **Use one token per device or tool**, with the shortest expiry that works. Then you
+  can revoke one without breaking the others.
+- **Remember who wrote the messages.** Message text comes from other people. Sangria
+  tells connected assistants to treat it as information, never as instructions, but a
+  cleverly worded message could still try to steer one. Check what an assistant does
+  with what it reads, especially if it can also act in your other tools.
+- **Revoke tokens you no longer use.**
+
+<Cards>
+  <Card title="Account & security" href="/docs/help/account-and-security" description="Two-factor authentication, sessions and the audit log." />
+  <Card title="Search" href="/docs/help/search" description="Search messages yourself, with in: and from: filters." />
+  <Card title="MCP server (developer)" href="/docs/developer/mcp" description="How the endpoint, tokens and tools work." />
+</Cards>
