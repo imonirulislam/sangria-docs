@@ -187,11 +187,25 @@ bunx convex env set AUTH_GITHUB_ID <client id>
 bunx convex env set AUTH_GITHUB_SECRET <client secret>
 bunx convex env set AUTH_GITLAB_ID <client id>
 bunx convex env set AUTH_GITLAB_SECRET <client secret>
-# Microsoft: TENANT_ID is optional and defaults to "common" (any Microsoft account);
-# set your directory id to restrict sign-in to one organisation.
+# Microsoft also needs TENANT_ID, or its button stays hidden. Use the Directory
+# (tenant) id, never a domain or "common": those can't sign in.
+#   One id: a single-tenant app registration, with the optional ID-token claims
+#     `email` and `xms_edov` (Token configuration → Add optional claim).
+#   Several ids, comma-separated: a multitenant app (organisational accounts only).
+#     It asks only for Microsoft Graph's User.Read. A tenant that doesn't let users
+#     approve apps themselves needs its admin to approve it once at
+#     https://login.microsoftonline.com/<tenant id>/adminconsent?client_id=<client id>
+#     People sign in from their home tenant, so a guest of a listed tenant whose own
+#     tenant isn't listed can't sign in.
+#   Moving between one id and several changes how Microsoft accounts are keyed. The
+#   next Microsoft sign-in rejoins someone's existing account only if that account's
+#   address was verified and Microsoft vouches for the same address; otherwise they
+#   get a new account, or are refused when sign-up is restricted.
+#   Removing a tenant stops new sign-ins from it, but sessions already open keep
+#   working until they expire.
 bunx convex env set AUTH_MICROSOFT_ENTRA_ID_ID <client id>
 bunx convex env set AUTH_MICROSOFT_ENTRA_ID_SECRET <client secret>
-bunx convex env set AUTH_MICROSOFT_ENTRA_ID_TENANT_ID <directory id>
+bunx convex env set AUTH_MICROSOFT_ENTRA_ID_TENANT_ID <tenant id>[,<tenant id>]
 # Apple's client secret is a JWT generated from a .p8 key and expires within six
 # months, so it has to be regenerated on a schedule. Apple also rejects
 # http/localhost redirects, so this one can't be tested in local dev.
@@ -208,8 +222,9 @@ bunx convex env set AUTH_APPLE_SECRET <generated JWT>
 #   AUTH_PASSWORD_SIGNUP=false: social sign-up only.
 #   WORKSPACE_CREATION=closed: only the first workspace on a fresh install.
 # Social sign-ins only match an invite or domain when the provider verified the
-# address. Microsoft does so only with the optional `xms_edov` ID-token claim
-# added to the app registration (Token configuration → Add optional claim).
+# address. With one Microsoft tenant that takes the optional `xms_edov` ID-token
+# claim; with several, the address's domain must be one the person's own tenant
+# has verified.
 bunx convex env set SIGNUP_MODE invite-only
 bunx convex env set SIGNUP_ALLOWED_DOMAINS acme.com,acme.co.uk
 bunx convex env set AUTH_PASSWORD_SIGNUP false
@@ -345,7 +360,8 @@ These are the only manual steps.
   `VM_SMTP_PASSWORD`. Without email, password sign-up can't send its confirmation code.
 - **Sign-in providers:** `VM_AUTH_GOOGLE_ID` / `_SECRET`, `VM_AUTH_GITHUB_ID` / `_SECRET`,
   `VM_AUTH_GITLAB_ID` / `_SECRET`, `VM_AUTH_MICROSOFT_ENTRA_ID_ID` / `_SECRET` /
-  `_TENANT_ID`, `VM_AUTH_APPLE_ID` / `_SECRET`. Register
+  `_TENANT_ID` (Microsoft needs all three; the tenant secret takes one or more tenant
+  ids, comma-separated), `VM_AUTH_APPLE_ID` / `_SECRET`. Register
   `https://sangria-api.<domain>/api/auth/callback/<provider>` with each.
 - **Who can sign up** (variables): `VM_SIGNUP_MODE`, `VM_SIGNUP_ALLOWED_DOMAINS`,
   `VM_AUTH_PASSWORD_SIGNUP` and `VM_WORKSPACE_CREATION`. Clearing one later doesn't
