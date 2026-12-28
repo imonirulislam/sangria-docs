@@ -39,15 +39,24 @@ lives — is documented in one place. See
 
 ## Sign-in history
 
-Review your recent sign-ins to spot anything you don't recognize. Each entry shows:
+Review your sign-ins to spot anything you don't recognize. Open **Customize workspace**,
+then **Account & profile**, and select the **Access Logs** tab.
 
+Sign-ins are listed newest first and grouped by day, one line each, for example
+**Signed in with Passkey**. **Failed sign-in attempts** on your account are recorded too,
+marked **Failed**, so you can tell if someone is trying to get in.
+
+Select an entry to see its details:
+
+- **When** — the exact date and time.
 - **Method** — a password, a passkey, or a social sign-in (Google, Microsoft, Apple, GitHub, GitLab).
+- **Result** — whether it signed in or failed.
 - **Device** — the browser or app used.
 - **IP address** — where the sign-in came from.
-- **Approximate location** — derived from the IP address.
+- **Location** — approximate, derived from the IP address.
 
-**Failed sign-in attempts** on your account are recorded too, so you can tell if
-someone is trying to get in.
+The browser reports the device, IP address and location, so treat them as a guide rather
+than proof. Use **Load more** at the bottom of the list to see older entries.
 
 <Callout type="warn" title="See something you don't recognize?">
   If a sign-in or a failed attempt doesn't look like you, change your password and
@@ -64,7 +73,7 @@ your fingerprint or face instead of a password.)
 
 ### Turn it on
 
-1. Go to **Account → Settings → Two-factor authentication** and choose **Enable**.
+1. Go to **Account → Security → Two-factor authentication** and choose **Enable**.
 2. **Scan the QR code** with your authenticator app (or type the key in by hand).
 3. Enter the **6-digit code** the app shows to confirm, then **save your recovery
    codes**.
@@ -143,7 +152,7 @@ leaves it, which also makes it resistant to phishing.
 
 ### Add a passkey
 
-Go to **Account → Settings → Passkeys** and choose **Add a passkey**. For your
+Go to **Account → Security → Passkeys** and choose **Add a passkey**. For your
 security you'll first **confirm it's you** — your password, or a code from your
 authenticator app if you use one — since a passkey is a way into your account.
 Then your browser or device prompts you to create it, and it's saved. Add one per
@@ -165,7 +174,7 @@ through, even in a workspace that requires two-factor authentication.
 
 ### Remove a passkey
 
-Remove a passkey from **Account → Settings → Passkeys** — on a lost or shared
+Remove a passkey from **Account → Security → Passkeys** — on a lost or shared
 device, for instance. Removing your last passkey just means you sign in with your
 email and password (or a social sign-in) as usual.
 
@@ -179,12 +188,22 @@ admin-relevant actions across the workspace. It captures:
 - **Channel** create, update, and delete.
 - **Admin message edits and deletes.**
 - **Integration changes.**
+- **AI assistant (MCP) tokens** created and revoked. See
+  [AI assistants (MCP)](/docs/help/ai-assistants).
 
-Each entry shows **who did it**, the **target** of the action, and **when** it
-happened. Names are captured at the time of the action, so old entries still read
-correctly even after someone is renamed or leaves the workspace — an entry keeps the
-name as it was when the action took place, rather than showing a blank or a stale
-reference later on. That makes the log dependable for after-the-fact review.
+Open it from **Customize workspace → Audit log**. Entries are listed newest first and
+grouped by day, one line each, for example **Rosa Lindqvist changed a member's role:
+Theo Marsh**. Use the **All actions** menu to show one kind of action, and **Load
+more** for older entries.
+
+Select an entry to see its details: the exact time, who did it, the action, its
+target, and what changed (for example **Connect AI assistants: Nobody** and **Tokens
+revoked: 2**).
+
+The person who acted shows under their current name. If their account no longer
+exists, the entry falls back to the name they had at the time. Targets keep the name
+they had when the action happened, so an entry still reads correctly after a channel
+is renamed or deleted.
 
 <Cards>
   <Card title="Notifications" href="/docs/help/notifications" description="The full list of notification settings." />
