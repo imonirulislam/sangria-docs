@@ -13,9 +13,20 @@ The assistant reads your workspace **as you**. It sees the channels, direct mess
 and people you can see, and nothing else. It can't post, react or change anything.
 
 <Callout title="Members only">
-  Guests can't create access tokens. Every member can, in any workspace they belong
-  to.
+  Guests can't create access tokens. Members can, unless a workspace admin has
+  limited AI assistants to admins or turned them off.
 </Callout>
+
+### If your workspace limits AI assistants
+
+Admins choose who can connect AI assistants on the **Security** tab of
+**Permissions**: members, only admins, or nobody. If the setting leaves you out, the **AI assistants** page says so
+and there's no **Create token** button. Your past activity stays on the **Activity**
+tab for its 30 days.
+
+When an admin tightens the setting, the tokens of everyone it leaves out are revoked
+straight away, so your assistant stops working. If the setting changes back, create a
+new token.
 
 ## Create an access token
 
@@ -123,8 +134,8 @@ Tokens are also revoked for you when:
 - you leave the workspace or are removed from it. Old tokens stay revoked even if
   you're added back later.
 - the workspace is deleted.
-- you select **Sign out of all other sessions** under **Active sessions** in
-  **Account & profile**. This revokes all your tokens, in every workspace. The button is available only
+- you select **Sign out of all other sessions** under **Active sessions**, on the
+  **Security** tab of **Account & profile**. This revokes all your tokens, in every workspace. The button is available only
   while you're signed in somewhere else too.
 
 If an admin makes you a guest in the workspace, your tokens there are revoked too,
@@ -180,6 +191,7 @@ A 401 means Sangria didn't accept the token. Usually it's one of these:
 - The token has expired. Its row shows **Expired**.
 - The token was revoked, or you were removed from the workspace.
 - You're now a guest in the workspace.
+- An admin limited AI assistants to admins, or turned them off.
 - Two-factor authentication is blocking it (see below).
 
 The fix is the same in each case: create a new token and update your client.

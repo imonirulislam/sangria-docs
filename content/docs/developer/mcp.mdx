@@ -153,11 +153,12 @@ removal), `by_user` (sign out everywhere) and `by_workspace` (workspace deletion
   scanners and people recognise a leaked token. `findGrantByToken` rejects anything
   without the prefix or over 128 characters before hashing it.
 - **Create.** `grants.create` is a `workspaceMemberMutation`.
-  - Guests are refused.
+  - Guests are refused, and so is anyone the workspace's **Connect AI assistants**
+    setting excludes (`MCP_TOKEN_NOT_ALLOWED`), before the re-auth step.
   - Each member can hold at most 10 live grants. Their expired grants are deleted
     as part of the create, so they never count and never pile up.
   - Refusals are `ConvexError({ code })` with a code from `convex/shared/mcpTokens.ts`
-    (`MCP_TOKEN_LIMIT`, `MCP_TOKEN_NAME`, `MCP_TOKEN_GUEST`), so the reason survives
+    (`MCP_TOKEN_LIMIT`, `MCP_TOKEN_NAME`, `MCP_TOKEN_GUEST`, `MCP_TOKEN_NOT_ALLOWED`), so the reason survives
     production error redaction.
   - It needs the same step-up re-auth as registering a passkey: if the account has
     a password or verified TOTP (`canReauth` in `account/reauth.ts`), the session
@@ -174,7 +175,22 @@ removal), `by_user` (sign out everywhere) and `by_workspace` (workspace deletion
 - **Member removed.** `deleteMemberGrants` runs in `members.remove`, including when a
   member leaves. Member rows are only deactivated, so the grants are deleted outright:
   a reactivation must not bring old tokens back.
-- **Demoted to guest.** `members.update` runs `deleteMemberGrants` too.
+- **Role change.** `members.update` runs `deleteMemberGrants` when the new role
+  fails the workspace's setting: a demotion to guest always, and admin to member
+  when only admins may connect.
+- **Setting tightened.** When `permissions.setPolicy` moves `mcpAccess` to a stricter
+  value, it revokes the grants of every holder the new value excludes. The first
+  200 grants go inline, in the same transaction; `revokeDisallowed` continues from
+  the cursor in the background if there are more. Each batch re-reads the setting:
+  a grant created after the change is kept only if the setting as it is now allows
+  its holder, so a create that read the old value but committed after the change is
+  still revoked. Loosening while a revoke runs keeps tokens made after it, but the
+  older ones are still revoked. Expired grants are deleted along the way without
+  counting. The audit entry records `revokedTokens` (live tokens only) when the whole
+  revoke fit in the first batch, so the count is exact. `mcp_activity` rows are kept.
+- **Counts for the Permissions page.** `grants.workspaceSummary` (admins only) counts
+  live tokens through the `by_workspace_expires` index, up to 1,000. Past that, or
+  while it loads, the page asks to confirm any stricter setting.
 - **Workspace deleted.** `cascadeDelete.ts` sweeps `mcp_grants` `by_workspace`.
 - **Sign out everywhere else.** `account.security.signOutOtherSessions` calls
   `revokeAllForUser`. That deletes the user's grants in every workspace, in batches
@@ -198,8 +214,11 @@ access, unless all of these hold:
    `memberId`, and that member is **not a guest**. `members.update` also deletes a
    member's grants when it demotes them to guest, so a later promotion doesn't
    bring old tokens back.
-3. `grantTwofaSatisfied(...)` passes.
-4. The workspace still exists.
+3. The workspace's `mcpAccess` setting allows the member's role
+   (`mcpAccessAllows` in `convex/shared/mcpTokens.ts`, shared with the UI). Tightening
+   the setting also revokes grants; this check covers the gap while that runs.
+4. `grantTwofaSatisfied(...)` passes.
+5. The workspace still exists.
 
 The result is an `McpActor` (`{ grant, member, workspace }`). Tools take it in place
 of a session.
@@ -434,7 +453,16 @@ The suite covers:
   but none of the content; a bad cursor is refused cleanly in every paging tool;
   refused calls record their arguments; only the
   owner can list their rows, per workspace, and rows outlive the token; the
-  retention sweep and workspace deletion remove them.
+  retention sweep and workspace deletion remove them;
+- **who can connect:** only an admin can change the setting, and it defaults to
+  members; creating a token follows it; tightening revokes only the excluded
+  holders' tokens, in that workspace only, and keeps activity and tokens made after
+  the change only while the setting allows them; a revoke bigger than one batch
+  finishes in the background, in that workspace only; loosening mid-revoke keeps new
+  tokens; expired tokens aren't counted as revoked; the
+  per-request check refuses a token before it's revoked; demoting an admin revokes
+  their tokens only under "admins"; the token counts are admin-only and skip expired
+  tokens.
 
 For a new tool, add a happy path and a test that it can't reach another workspace's
 rows or a private channel's messages. Run `bun run test`.

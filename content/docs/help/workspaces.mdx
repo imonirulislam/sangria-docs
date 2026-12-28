@@ -39,11 +39,12 @@ Open the workspace menu and choose **Invite people**.
 If a picked channel is archived, or you lose access to it before the invite is
 accepted, the person simply isn't added to that channel. Sending, revoking and
 accepting invitations all appear in the workspace's **Audit log**. Pending invitations
-can be resent or revoked under **Customize workspace → Invitations**.
+can be resent or revoked on the **Pending** tab of **Customize workspace → Invitations**.
 
 ## Workspace settings
 
-Admins and owners manage the workspace under **Customize workspace → Settings**:
+Admins and owners manage the workspace on the **General** tab of
+**Customize workspace → Settings**:
 
 - **Name, description, and icon** — edit how the workspace presents itself. The name
   can be up to 80 characters and can't contain a link (it appears in invitation
@@ -79,12 +80,14 @@ Ownership has two levels:
 - **Owners** — any number of additional owners with owner-level control.
 
 Only the **primary owner** can transfer primary ownership (to another owner) or delete
-the workspace.
+the workspace. Both are on the **Ownership** tab of **Customize workspace → Settings**,
+which only the primary owner sees.
 
 ## Permissions & policies
 
-Admins can tighten some capabilities from "everyone" to "admins only". These policies
-include:
+Admins can tighten some capabilities from "everyone" to "admins only" under
+**Customize workspace → Permissions**, grouped on the **Channels**, **Messages** and
+**Security** tabs. These policies include:
 
 - **Who can create channels.**
 - **The message edit window** — how long after posting a message can still be edited.
@@ -98,6 +101,11 @@ include:
   they can't use the workspace until they set up 2FA. The **Members** page shows
   when each member is due. New workspaces have this on by default. See
   [Account & security](/docs/help/account-and-security#two-factor-authentication).
+- **Who can connect AI assistants**: members but not guests (the default), only
+  admins, or nobody. **Nobody** turns AI assistants off for admins and owners too.
+  When you tighten it, the access tokens of everyone it now excludes are revoked
+  straight away, and you're asked to confirm first. The row shows how many tokens
+  are active. See [AI assistants (MCP)](/docs/help/ai-assistants).
 
 <Callout title="Changing the 2FA requirement">
   While 2FA is required, only an admin who has 2FA on can turn the requirement off
