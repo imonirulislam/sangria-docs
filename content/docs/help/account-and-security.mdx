@@ -191,11 +191,19 @@ admin-relevant actions across the workspace. It captures:
 - **AI assistant (MCP) tokens** created and revoked. See
   [AI assistants (MCP)](/docs/help/ai-assistants).
 
-Each entry shows **who did it**, the **target** of the action, and **when** it
-happened. Names are captured at the time of the action, so old entries still read
-correctly even after someone is renamed or leaves the workspace — an entry keeps the
-name as it was when the action took place, rather than showing a blank or a stale
-reference later on. That makes the log dependable for after-the-fact review.
+Open it from **Customize workspace → Audit log**. Entries are listed newest first and
+grouped by day, one line each, for example **Rosa Lindqvist changed a member's role:
+Theo Marsh**. Use the **All actions** menu to show one kind of action, and **Load
+more** for older entries.
+
+Select an entry to see its details: the exact time, who did it, the action, its
+target, and what changed (for example **Connect AI assistants: Nobody** and **Tokens
+revoked: 2**).
+
+The person who acted shows under their current name. If their account no longer
+exists, the entry falls back to the name they had at the time. Targets keep the name
+they had when the action happened, so an entry still reads correctly after a channel
+is renamed or deleted.
 
 <Cards>
   <Card title="Notifications" href="/docs/help/notifications" description="The full list of notification settings." />
